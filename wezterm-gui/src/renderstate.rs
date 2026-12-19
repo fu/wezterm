@@ -472,6 +472,13 @@ impl RenderLayer {
         })
     }
 
+    // LOCAL(wezterm-animation): allows the animation effect layer hook in
+    // termwindow/render/draw.rs to decide when to draw relative to the
+    // other render layers.
+    pub fn zindex(&self) -> i8 {
+        self.zindex
+    }
+
     pub fn clear_quad_allocation(&self) {
         for vb in self.vb.borrow().iter() {
             vb.clear_quad_allocation();

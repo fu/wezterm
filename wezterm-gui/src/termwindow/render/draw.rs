@@ -1,4 +1,6 @@
 use crate::colorease::ColorEaseUniform;
+// LOCAL(wezterm-animation)
+use crate::termwindow::animation;
 use crate::termwindow::webgpu::ShaderUniform;
 use crate::termwindow::RenderFrame;
 use crate::uniforms::UniformBuilder;
@@ -8,6 +10,7 @@ use ::window::glium::uniforms::{
 };
 use ::window::glium::{BlendingFunction, LinearBlendingFactor, Surface};
 use config::FreeTypeLoadTarget;
+use std::time::Instant;
 
 impl crate::TermWindow {
     pub fn call_draw(&mut self, frame: &mut RenderFrame) -> anyhow::Result<()> {
@@ -19,6 +22,12 @@ impl crate::TermWindow {
 
     fn call_draw_webgpu(&mut self) -> anyhow::Result<()> {
         use crate::termwindow::webgpu::WebGpuTexture;
+
+        // LOCAL(wezterm-animation): snapshot the theme's accent colors
+        // for the animation effect layer.  This must happen before the
+        // mutable borrow of `self.webgpu` below, since `palette()` takes
+        // `&mut self`.
+        let animation_accent = animation::accent_colors(self.palette());
 
         let webgpu = self.webgpu.as_mut().unwrap();
         let render_state = self.render_state.as_ref().unwrap();
@@ -87,7 +96,37 @@ impl crate::TermWindow {
         )
         .to_arrays_transposed();
 
+        // LOCAL(wezterm-animation): the animation effect layer is drawn
+        // after any backdrop layers (z-index < 0) and before the terminal
+        // content layers (z-index >= 0).  No-op unless the
+        // `animation_effect` config option is set.
+        let mut animation_drawn = false;
+        let mut animation_next: Option<Instant> = None;
+        let animation_info = animation::FrameInfo {
+            pixel_width: self.dimensions.pixel_width,
+            pixel_height: self.dimensions.pixel_height,
+            cell_width: self.render_metrics.cell_size.width as f32,
+            cell_height: self.render_metrics.cell_size.height as f32,
+            elapsed_ms: self.created.elapsed().as_millis() as u64,
+            accent_colors: animation_accent,
+        };
+
         for layer in render_state.layers.borrow().iter() {
+            // LOCAL(wezterm-animation): draw the effect at the
+            // backdrop/content boundary
+            if !animation_drawn && layer.zindex() >= 0 {
+                if let Some(delay) = self.animation.draw_webgpu(
+                    webgpu,
+                    &mut encoder,
+                    &view,
+                    &mut cleared,
+                    &self.config,
+                    &animation_info,
+                ) {
+                    animation_next = Some(Instant::now() + delay);
+                }
+                animation_drawn = true;
+            }
             for idx in 0..3 {
                 let vb = &layer.vb.borrow()[idx];
                 let (vertex_count, index_count) = vb.vertex_index_count();
@@ -146,11 +185,24 @@ impl crate::TermWindow {
         webgpu.queue.submit(std::iter::once(encoder.finish()));
         output.present();
 
+        // LOCAL(wezterm-animation): keep the animation frames coming.
+        // This must come after the last use of `webgpu` above, since that
+        // is a mutable borrow of `self.webgpu`.
+        if let Some(next) = animation_next {
+            self.update_next_frame_time(Some(next));
+        }
+
         Ok(())
     }
 
     fn call_draw_glium(&mut self, frame: &mut glium::Frame) -> anyhow::Result<()> {
         use window::glium::texture::SrgbTexture2d;
+
+        // LOCAL(wezterm-animation): snapshot the theme's accent colors
+        // for the animation effect layer.  This must happen before the
+        // borrow of `self.render_state` below, since `palette()` takes
+        // `&mut self`.
+        let animation_accent = animation::accent_colors(self.palette());
 
         let gl_state = self.render_state.as_ref().unwrap();
         let tex = gl_state.glyph_cache.borrow().atlas.texture();
@@ -234,7 +286,34 @@ impl crate::TermWindow {
         let blink: ColorEaseUniform = (*self.blink_state.borrow()).into();
         let rapid_blink: ColorEaseUniform = (*self.rapid_blink_state.borrow()).into();
 
+        // LOCAL(wezterm-animation): the animation effect layer is drawn
+        // after any backdrop layers (z-index < 0) and before the terminal
+        // content layers (z-index >= 0).  No-op unless the
+        // `animation_effect` config option is set.
+        let mut animation_drawn = false;
+        let mut animation_next: Option<Instant> = None;
+        let animation_info = animation::FrameInfo {
+            pixel_width: self.dimensions.pixel_width,
+            pixel_height: self.dimensions.pixel_height,
+            cell_width: self.render_metrics.cell_size.width as f32,
+            cell_height: self.render_metrics.cell_size.height as f32,
+            elapsed_ms: self.created.elapsed().as_millis() as u64,
+            accent_colors: animation_accent,
+        };
+
         for layer in gl_state.layers.borrow().iter() {
+            // LOCAL(wezterm-animation): draw the effect at the
+            // backdrop/content boundary
+            if !animation_drawn && layer.zindex() >= 0 {
+                if let Some(gl) = self.gl.as_ref() {
+                    if let Some(delay) =
+                        self.animation.draw_glium(frame, gl, &self.config, &animation_info)
+                    {
+                        animation_next = Some(Instant::now() + delay);
+                    }
+                }
+                animation_drawn = true;
+            }
             for idx in 0..3 {
                 let vb = &layer.vb.borrow()[idx];
                 let (vertex_count, index_count) = vb.vertex_index_count();
@@ -269,6 +348,11 @@ impl crate::TermWindow {
 
                 vb.next_index();
             }
+        }
+
+        // LOCAL(wezterm-animation): keep the animation frames coming
+        if let Some(next) = animation_next {
+            self.update_next_frame_time(Some(next));
         }
 
         Ok(())

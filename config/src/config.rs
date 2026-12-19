@@ -1,3 +1,5 @@
+// LOCAL(wezterm-animation)
+use crate::animation::AnimationEffectConfig;
 use crate::background::{BackgroundLayer, Gradient};
 use crate::bell::{AudibleBell, EasingFunction, VisualBell};
 use crate::color::{
@@ -658,6 +660,12 @@ pub struct Config {
 
     #[dynamic(default = "default_anim_fps")]
     pub animation_fps: u8,
+
+    /// LOCAL(wezterm-animation): optional animation effect layer that is
+    /// rendered behind the terminal content and above the window backdrop.
+    /// Enable e.g. with: `config.animation_effect = { id = "Matrix" }`
+    #[dynamic(default)]
+    pub animation_effect: Option<AnimationEffectConfig>,
 
     #[dynamic(default)]
     pub text_min_contrast_ratio: Option<f32>,
