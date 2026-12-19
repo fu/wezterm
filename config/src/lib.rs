@@ -20,14 +20,14 @@ use std::time::Duration;
 use wezterm_dynamic::{FromDynamic, FromDynamicOptions, ToDynamic, UnknownFieldAction, Value};
 use wezterm_term::UnicodeVersion;
 
-// LOCAL(wezterm-animation)
-mod animation;
 mod background;
 mod bell;
 mod cell;
 mod color;
 mod config;
 mod daemon;
+// LOCAL(effect-layers)
+mod effect_layers;
 mod exec_domain;
 mod font;
 mod frontend;
@@ -47,12 +47,13 @@ pub mod window;
 mod wsl;
 
 pub use crate::config::*;
-pub use animation::*;
 pub use background::*;
 pub use bell::*;
 pub use cell::*;
 pub use color::*;
 pub use daemon::*;
+// LOCAL(effect-layers)
+pub use effect_layers::*;
 pub use exec_domain::*;
 pub use font::*;
 pub use frontend::*;

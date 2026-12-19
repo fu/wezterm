@@ -64,6 +64,8 @@ metrics.workspace = true
 mlua = {workspace=true, features=["send", "serialize"]}
 mux-lua.workspace = true
 mux.workspace = true
+# LOCAL(effect-layers): WGSL parsing + GLSL transpilation for effect layers
+naga = { version = "25.0.1", features = ["wgsl-in", "glsl-out"] }
 nucleo-matcher.workspace = true
 ordered-float.workspace = true
 parking_lot.workspace = true

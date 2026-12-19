@@ -223,12 +223,11 @@ impl crate::TermWindow {
             }
         }
 
-        // LOCAL(wezterm-animation): when the animation effect layer is
-        // enabled it takes over the role of the solid backdrop, so we skip
-        // painting the opaque terminal background color; the effect is
-        // drawn between the backdrop layers and the terminal content, and
-        // shows through beneath the text.
-        if paint_terminal_background && !self.animation.is_active(&self.config) {
+        // LOCAL(effect-layers): when an effect layer is drawn below the
+        // terminal content it takes over the role of the solid backdrop,
+        // so we skip painting the opaque terminal background color; the
+        // effect shows through beneath the text.
+        if paint_terminal_background && !self.effects.is_active(&self.config) {
             // Regular window background color
             let background = if panes.len() == 1 {
                 // If we're the only pane, use the pane's palette

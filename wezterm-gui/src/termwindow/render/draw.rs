@@ -1,6 +1,6 @@
 use crate::colorease::ColorEaseUniform;
-// LOCAL(wezterm-animation)
-use crate::termwindow::animation;
+// LOCAL(effect-layers)
+use crate::termwindow::effect_layers;
 use crate::termwindow::webgpu::ShaderUniform;
 use crate::termwindow::RenderFrame;
 use crate::uniforms::UniformBuilder;
@@ -23,11 +23,10 @@ impl crate::TermWindow {
     fn call_draw_webgpu(&mut self) -> anyhow::Result<()> {
         use crate::termwindow::webgpu::WebGpuTexture;
 
-        // LOCAL(wezterm-animation): snapshot the theme's accent colors
-        // for the animation effect layer.  This must happen before the
-        // mutable borrow of `self.webgpu` below, since `palette()` takes
-        // `&mut self`.
-        let animation_accent = animation::accent_colors(self.palette());
+        // LOCAL(effect-layers): snapshot the theme's accent colors for
+        // the effect layers.  This must happen before the mutable borrow
+        // of `self.webgpu` below, since `palette()` takes `&mut self`.
+        let effect_accent = effect_layers::accent_colors(self.palette());
 
         let webgpu = self.webgpu.as_mut().unwrap();
         let render_state = self.render_state.as_ref().unwrap();
@@ -96,36 +95,40 @@ impl crate::TermWindow {
         )
         .to_arrays_transposed();
 
-        // LOCAL(wezterm-animation): the animation effect layer is drawn
-        // after any backdrop layers (z-index < 0) and before the terminal
-        // content layers (z-index >= 0).  No-op unless the
-        // `animation_effect` config option is set.
-        let mut animation_drawn = false;
-        let mut animation_next: Option<Instant> = None;
-        let animation_info = animation::FrameInfo {
+        // LOCAL(effect-layers): effect layers are drawn at their
+        // configured z-indices, interleaved with the render layers.
+        // Snapshot the config (sorted by z-index) up front so the draw
+        // loop below only needs immutable access to it.
+        let mut effects: Vec<config::EffectLayer> = self.config.effect_layers.clone();
+        effects.sort_by_key(|layer| layer.zindex);
+        let mut effect_idx = 0;
+        let mut effect_next: Option<Instant> = None;
+        let effect_info = effect_layers::FrameInfo {
             pixel_width: self.dimensions.pixel_width,
             pixel_height: self.dimensions.pixel_height,
             cell_width: self.render_metrics.cell_size.width as f32,
             cell_height: self.render_metrics.cell_size.height as f32,
             elapsed_ms: self.created.elapsed().as_millis() as u64,
-            accent_colors: animation_accent,
+            accent_colors: effect_accent,
         };
 
         for layer in render_state.layers.borrow().iter() {
-            // LOCAL(wezterm-animation): draw the effect at the
-            // backdrop/content boundary
-            if !animation_drawn && layer.zindex() >= 0 {
-                if let Some(delay) = self.animation.draw_webgpu(
+            // LOCAL(effect-layers): draw any effect layers that sit
+            // below this render layer.  An effect with z-index Z is
+            // drawn after all render layers with z-index < Z.
+            while effect_idx < effects.len() && effects[effect_idx].zindex < layer.zindex() {
+                if let Some(delay) = self.effects.draw_webgpu(
                     webgpu,
                     &mut encoder,
                     &view,
                     &mut cleared,
-                    &self.config,
-                    &animation_info,
+                    &effects[effect_idx],
+                    &effect_info,
                 ) {
-                    animation_next = Some(Instant::now() + delay);
+                    let next = Instant::now() + delay;
+                    effect_next = Some(effect_next.map_or(next, |t: Instant| t.min(next)));
                 }
-                animation_drawn = true;
+                effect_idx += 1;
             }
             for idx in 0..3 {
                 let vb = &layer.vb.borrow()[idx];
@@ -181,14 +184,31 @@ impl crate::TermWindow {
             }
         }
 
+        // LOCAL(effect-layers): any remaining effect layers (z-index at
+        // or above the topmost render layer) draw on top of everything.
+        while effect_idx < effects.len() {
+            if let Some(delay) = self.effects.draw_webgpu(
+                webgpu,
+                &mut encoder,
+                &view,
+                &mut cleared,
+                &effects[effect_idx],
+                &effect_info,
+            ) {
+                let next = Instant::now() + delay;
+                effect_next = Some(effect_next.map_or(next, |t: Instant| t.min(next)));
+            }
+            effect_idx += 1;
+        }
+
         // submit will accept anything that implements IntoIter
         webgpu.queue.submit(std::iter::once(encoder.finish()));
         output.present();
 
-        // LOCAL(wezterm-animation): keep the animation frames coming.
+        // LOCAL(effect-layers): keep the effect frames coming.
         // This must come after the last use of `webgpu` above, since that
         // is a mutable borrow of `self.webgpu`.
-        if let Some(next) = animation_next {
+        if let Some(next) = effect_next {
             self.update_next_frame_time(Some(next));
         }
 
@@ -198,11 +218,10 @@ impl crate::TermWindow {
     fn call_draw_glium(&mut self, frame: &mut glium::Frame) -> anyhow::Result<()> {
         use window::glium::texture::SrgbTexture2d;
 
-        // LOCAL(wezterm-animation): snapshot the theme's accent colors
-        // for the animation effect layer.  This must happen before the
-        // borrow of `self.render_state` below, since `palette()` takes
-        // `&mut self`.
-        let animation_accent = animation::accent_colors(self.palette());
+        // LOCAL(effect-layers): snapshot the theme's accent colors for
+        // the effect layers.  This must happen before the borrow of
+        // `self.render_state` below, since `palette()` takes `&mut self`.
+        let effect_accent = effect_layers::accent_colors(self.palette());
 
         let gl_state = self.render_state.as_ref().unwrap();
         let tex = gl_state.glyph_cache.borrow().atlas.texture();
@@ -286,33 +305,37 @@ impl crate::TermWindow {
         let blink: ColorEaseUniform = (*self.blink_state.borrow()).into();
         let rapid_blink: ColorEaseUniform = (*self.rapid_blink_state.borrow()).into();
 
-        // LOCAL(wezterm-animation): the animation effect layer is drawn
-        // after any backdrop layers (z-index < 0) and before the terminal
-        // content layers (z-index >= 0).  No-op unless the
-        // `animation_effect` config option is set.
-        let mut animation_drawn = false;
-        let mut animation_next: Option<Instant> = None;
-        let animation_info = animation::FrameInfo {
+        // LOCAL(effect-layers): effect layers are drawn at their
+        // configured z-indices, interleaved with the render layers.
+        // Snapshot the config (sorted by z-index) up front so the draw
+        // loop below only needs immutable access to it.
+        let mut effects: Vec<config::EffectLayer> = self.config.effect_layers.clone();
+        effects.sort_by_key(|layer| layer.zindex);
+        let mut effect_idx = 0;
+        let mut effect_next: Option<Instant> = None;
+        let effect_info = effect_layers::FrameInfo {
             pixel_width: self.dimensions.pixel_width,
             pixel_height: self.dimensions.pixel_height,
             cell_width: self.render_metrics.cell_size.width as f32,
             cell_height: self.render_metrics.cell_size.height as f32,
             elapsed_ms: self.created.elapsed().as_millis() as u64,
-            accent_colors: animation_accent,
+            accent_colors: effect_accent,
         };
 
         for layer in gl_state.layers.borrow().iter() {
-            // LOCAL(wezterm-animation): draw the effect at the
-            // backdrop/content boundary
-            if !animation_drawn && layer.zindex() >= 0 {
+            // LOCAL(effect-layers): draw any effect layers that sit
+            // below this render layer.  An effect with z-index Z is
+            // drawn after all render layers with z-index < Z.
+            while effect_idx < effects.len() && effects[effect_idx].zindex < layer.zindex() {
                 if let Some(gl) = self.gl.as_ref() {
                     if let Some(delay) =
-                        self.animation.draw_glium(frame, gl, &self.config, &animation_info)
+                        self.effects.draw_glium(frame, gl, &effects[effect_idx], &effect_info)
                     {
-                        animation_next = Some(Instant::now() + delay);
+                        let next = Instant::now() + delay;
+                        effect_next = Some(effect_next.map_or(next, |t: Instant| t.min(next)));
                     }
                 }
-                animation_drawn = true;
+                effect_idx += 1;
             }
             for idx in 0..3 {
                 let vb = &layer.vb.borrow()[idx];
@@ -350,8 +373,22 @@ impl crate::TermWindow {
             }
         }
 
-        // LOCAL(wezterm-animation): keep the animation frames coming
-        if let Some(next) = animation_next {
+        // LOCAL(effect-layers): any remaining effect layers (z-index at
+        // or above the topmost render layer) draw on top of everything.
+        while effect_idx < effects.len() {
+            if let Some(gl) = self.gl.as_ref() {
+                if let Some(delay) =
+                    self.effects.draw_glium(frame, gl, &effects[effect_idx], &effect_info)
+                {
+                    let next = Instant::now() + delay;
+                    effect_next = Some(effect_next.map_or(next, |t: Instant| t.min(next)));
+                }
+            }
+            effect_idx += 1;
+        }
+
+        // LOCAL(effect-layers): keep the effect frames coming
+        if let Some(next) = effect_next {
             self.update_next_frame_time(Some(next));
         }
 

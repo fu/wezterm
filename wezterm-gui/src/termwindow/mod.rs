@@ -69,8 +69,8 @@ use wezterm_term::color::ColorPalette;
 use wezterm_term::input::LastMouseClick;
 use wezterm_term::{Alert, Progress, StableRowIndex, TerminalConfiguration, TerminalSize};
 
-// LOCAL(wezterm-animation): GPU shader animation effect layer
-mod animation;
+// LOCAL(effect-layers): config-driven GPU effect layers
+mod effect_layers;
 pub mod background;
 pub mod box_model;
 pub mod charselect;
@@ -468,8 +468,8 @@ pub struct TermWindow {
 
     gl: Option<Rc<glium::backend::Context>>,
     webgpu: Option<Rc<WebGpuState>>,
-    /// LOCAL(wezterm-animation): GPU shader based animation effect layer
-    animation: animation::Effect,
+    /// LOCAL(effect-layers): config-driven GPU effect layers
+    effects: effect_layers::EffectLayers,
     config_subscription: Option<config::ConfigSubscription>,
 }
 
@@ -696,8 +696,8 @@ impl TermWindow {
             os_parameters: None,
             gl: None,
             webgpu: None,
-            // LOCAL(wezterm-animation)
-            animation: animation::Effect::default(),
+            // LOCAL(effect-layers)
+            effects: effect_layers::EffectLayers::default(),
             window: None,
             window_background,
             config: config.clone(),

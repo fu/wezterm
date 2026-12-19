@@ -68,6 +68,6 @@ Notes:
 * GIFs are limited to 256 colors (the script dithers to hide banding).
   `--out liquid.webp` / `.apng` produce higher quality but need a newer
   wezterm build (docs officially list animated GIF/PNG support).
-* Do **not** copy `config.animation_effect = ...` into the corporate
+* Do **not** copy `config.effect_layers = ...` into the corporate
   config — stock wezterm will reject the unknown config option.
 * Re-generate whenever you change color scheme; the colors are baked in.
